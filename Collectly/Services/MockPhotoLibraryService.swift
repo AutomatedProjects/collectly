@@ -15,6 +15,10 @@ final class MockPhotoLibraryService: PhotoLibraryService {
     var suspendNextFetch = false
     var onLibraryChange: (@MainActor () -> Void)?
     private(set) var deletedIDs: [String] = []
+    /// Photos albums by identifier, for testing album linking.
+    var photosAlbums: [String: (name: String, photoIDs: [String])] = [:]
+    var photosAlbumError: Error?
+    private var nextPhotosAlbumNumber = 1
     private(set) var authorizationRequestCount = 0
     private var suspendedFetch: CheckedContinuation<Void, Never>?
 
@@ -77,6 +81,36 @@ final class MockPhotoLibraryService: PhotoLibraryService {
     func creationDate(for photoID: String) async -> Date? {
         guard let index = photoIDs.firstIndex(of: photoID) else { return nil }
         return Date(timeIntervalSince1970: 1_750_000_000 - Double(index) * 86_400)
+    }
+
+    func createPhotosAlbum(named name: String) async throws -> String {
+        if let photosAlbumError { throw photosAlbumError }
+        let id = "mock-album-\(nextPhotosAlbumNumber)"
+        nextPhotosAlbumNumber += 1
+        photosAlbums[id] = (name, [])
+        return id
+    }
+
+    func addPhotos(_ ids: [String], toPhotosAlbum albumID: String) async throws {
+        if let photosAlbumError { throw photosAlbumError }
+        guard var album = photosAlbums[albumID] else { throw PhotoLibraryError.photosAlbumMissing }
+        for id in ids where photoIDs.contains(id) && !album.photoIDs.contains(id) {
+            album.photoIDs.append(id)
+        }
+        photosAlbums[albumID] = album
+    }
+
+    func removePhotos(_ ids: [String], fromPhotosAlbum albumID: String) async throws {
+        if let photosAlbumError { throw photosAlbumError }
+        guard var album = photosAlbums[albumID] else { throw PhotoLibraryError.photosAlbumMissing }
+        album.photoIDs.removeAll { ids.contains($0) }
+        photosAlbums[albumID] = album
+    }
+
+    func renamePhotosAlbum(_ albumID: String, to name: String) async throws {
+        if let photosAlbumError { throw photosAlbumError }
+        guard photosAlbums[albumID] != nil else { throw PhotoLibraryError.photosAlbumMissing }
+        photosAlbums[albumID]?.name = name
     }
 
     func deletePhotos(withIdentifiers ids: [String]) async throws -> PhotoDeletionResult {

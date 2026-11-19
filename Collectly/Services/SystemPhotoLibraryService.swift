@@ -102,6 +102,72 @@ final class SystemPhotoLibraryService: PhotoLibraryService {
         return result
     }
 
+    // MARK: Photos albums
+    //
+    // Album edits don't show a system prompt; the read-write access granted
+    // at onboarding covers them. They never delete photos.
+
+    func createPhotosAlbum(named name: String) async throws -> String {
+        guard authorizationStatus().canReadLibrary else { throw PhotoLibraryError.notAuthorized }
+        let identifier = PlaceholderIdentifier()
+        try await PHPhotoLibrary.shared().performChanges { @Sendable in
+            let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
+            identifier.value = request.placeholderForCreatedAssetCollection.localIdentifier
+        }
+        guard let id = identifier.value else { throw PhotoLibraryError.photosAlbumMissing }
+        return id
+    }
+
+    func addPhotos(_ photoIDs: [String], toPhotosAlbum albumID: String) async throws {
+        try await changePhotosAlbum(albumID) { @Sendable collection, request in
+            let existing = PHAsset.fetchAssets(in: collection, options: nil)
+            var present = Set<String>()
+            existing.enumerateObjects { asset, _, _ in present.insert(asset.localIdentifier) }
+            let toAdd = photoIDs.filter { !present.contains($0) }
+            guard !toAdd.isEmpty else { return false }
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: toAdd, options: nil)
+            guard assets.count > 0 else { return false }
+            request.addAssets(assets)
+            return true
+        }
+    }
+
+    func removePhotos(_ photoIDs: [String], fromPhotosAlbum albumID: String) async throws {
+        try await changePhotosAlbum(albumID) { @Sendable _, request in
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: photoIDs, options: nil)
+            guard assets.count > 0 else { return false }
+            request.removeAssets(assets)
+            return true
+        }
+    }
+
+    func renamePhotosAlbum(_ albumID: String, to name: String) async throws {
+        try await changePhotosAlbum(albumID) { @Sendable collection, request in
+            guard collection.localizedTitle != name else { return false }
+            request.title = name
+            return true
+        }
+    }
+
+    /// Runs `change` against the linked album inside one `performChanges`.
+    /// `change` returns `false` when there is nothing to do.
+    private func changePhotosAlbum(
+        _ albumID: String,
+        _ change: @escaping @Sendable (PHAssetCollection, PHAssetCollectionChangeRequest) -> Bool
+    ) async throws {
+        guard authorizationStatus().canReadLibrary else { throw PhotoLibraryError.notAuthorized }
+        let exists = await Task.detached(priority: .userInitiated) {
+            PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumID], options: nil).firstObject != nil
+        }.value
+        guard exists else { throw PhotoLibraryError.photosAlbumMissing }
+        try await PHPhotoLibrary.shared().performChanges { @Sendable in
+            guard let collection = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumID],
+                                                                           options: nil).firstObject,
+                  let request = PHAssetCollectionChangeRequest(for: collection) else { return }
+            _ = change(collection, request)
+        }
+    }
+
     /// Registers for library changes once access is granted. Registering
     /// earlier is pointless because nothing is visible yet.
     private func startObservingChangesIfNeeded() {
@@ -111,6 +177,16 @@ final class SystemPhotoLibraryService: PhotoLibraryService {
         }
         PHPhotoLibrary.shared().register(observer)
         changeObserver = observer
+    }
+}
+
+/// Carries the new album's identifier out of a `performChanges` block.
+private final class PlaceholderIdentifier: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String?
+    var value: String? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 

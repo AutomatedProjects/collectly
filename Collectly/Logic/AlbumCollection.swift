@@ -21,9 +21,23 @@ struct AlbumCollection: Equatable, Sendable {
     static let maxNameLength = 60
 
     private(set) var albums: [Album]
+    /// The album an upward swipe files photos into. Always names an existing
+    /// album, or is `nil`.
+    private(set) var favoriteAlbumID: UUID?
 
-    init(albums: [Album] = []) {
+    init(albums: [Album] = [], favoriteAlbumID: UUID? = nil) {
         self.albums = albums
+        self.favoriteAlbumID = albums.contains { $0.id == favoriteAlbumID } ? favoriteAlbumID : nil
+    }
+
+    var favoriteAlbum: Album? {
+        favoriteAlbumID.flatMap(album(id:))
+    }
+
+    /// Makes an album the favorite, or clears it with `nil`.
+    mutating func setFavorite(_ albumID: UUID?) throws {
+        if let albumID, album(id: albumID) == nil { throw AlbumError.notFound }
+        favoriteAlbumID = albumID
     }
 
     func album(id: UUID) -> Album? {
@@ -61,6 +75,7 @@ struct AlbumCollection: Equatable, Sendable {
 
     mutating func delete(_ albumID: UUID) {
         albums.removeAll { $0.id == albumID }
+        if favoriteAlbumID == albumID { favoriteAlbumID = nil }
     }
 
     /// Adds a photo to an album. Returns `false` if it was already there.
@@ -70,6 +85,12 @@ struct AlbumCollection: Equatable, Sendable {
         guard !albums[index].photoIDs.contains(photoID) else { return false }
         albums[index].photoIDs.append(photoID)
         return true
+    }
+
+    /// Links an album to a Photos album, or unlinks it with `nil`.
+    mutating func setPhotosAlbumID(_ photosAlbumID: String?, for albumID: UUID) throws {
+        guard let index = albums.firstIndex(where: { $0.id == albumID }) else { throw AlbumError.notFound }
+        albums[index].photosAlbumID = photosAlbumID
     }
 
     mutating func remove(_ photoID: String, from albumID: UUID) {

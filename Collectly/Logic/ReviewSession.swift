@@ -20,11 +20,15 @@ struct ReviewSession: Sendable {
         /// The album this decision filed the photo into, if it was a
         /// "keep in album". Undo removes the photo from that album again.
         let filedAlbumID: UUID?
+        /// Shared by every entry made together from the grid, so one undo
+        /// reverses the whole set.
+        let groupID: UUID?
 
-        init(photoID: String, decision: ReviewDecision, filedAlbumID: UUID? = nil) {
+        init(photoID: String, decision: ReviewDecision, filedAlbumID: UUID? = nil, groupID: UUID? = nil) {
             self.photoID = photoID
             self.decision = decision
             self.filedAlbumID = filedAlbumID
+            self.groupID = groupID
         }
     }
 
@@ -57,6 +61,8 @@ struct ReviewSession: Sendable {
 
     var current: String? { queue.first }
     var upNext: String? { queue.dropFirst().first }
+    /// The next `count` photos up for review, in order.
+    func upcoming(_ count: Int) -> [String] { Array(queue.prefix(count)) }
     var canUndo: Bool { !undoStack.isEmpty }
 
     func contains(_ photoID: String) -> Bool { librarySet.contains(photoID) }
@@ -107,12 +113,13 @@ struct ReviewSession: Sendable {
     mutating func decide(_ decision: ReviewDecision,
                          for photoID: String,
                          filedIn albumID: UUID? = nil,
+                         groupID: UUID? = nil,
                          now: Date = Date()) -> Bool {
         guard queue.first == photoID else { return false }
         queue.removeFirst()
         decisions[photoID] = decision
         deleteMarkedAt[photoID] = decision == .delete ? now : nil
-        undoStack.append(UndoEntry(photoID: photoID, decision: decision, filedAlbumID: albumID))
+        undoStack.append(UndoEntry(photoID: photoID, decision: decision, filedAlbumID: albumID, groupID: groupID))
         if undoStack.count > Self.undoLimit {
             undoStack.removeFirst(undoStack.count - Self.undoLimit)
         }
@@ -120,12 +127,52 @@ struct ReviewSession: Sendable {
         return true
     }
 
+    struct GroupItem: Equatable, Sendable {
+        let photoID: String
+        let decision: ReviewDecision
+        var filedAlbumID: UUID?
+    }
+
+    /// Records decisions for the next photos in the queue all at once (the
+    /// grid). Applies nothing unless `items` are exactly the next photos, in
+    /// order. One `undoGroup()` reverses the whole set.
+    @discardableResult
+    mutating func decideGroup(_ items: [GroupItem], now: Date = Date()) -> Bool {
+        guard !items.isEmpty, items.map(\.photoID) == upcoming(items.count) else { return false }
+        let groupID = UUID()
+        for item in items {
+            decide(item.decision, for: item.photoID, filedIn: item.filedAlbumID, groupID: groupID, now: now)
+        }
+        return true
+    }
+
+    /// Like `undo()`, but if the latest decision was part of a grid set,
+    /// reverts the whole set. Returns the reverted entries, newest first.
+    @discardableResult
+    mutating func undoGroup() -> [UndoEntry] {
+        guard let first = undo() else { return [] }
+        var entries = [first]
+        guard let groupID = first.groupID else { return entries }
+        while let top = undoStack.last, top.groupID == groupID {
+            if isUndoable(top) {
+                undo().map { entries.append($0) }
+            } else {
+                undoStack.removeLast()
+            }
+        }
+        return entries
+    }
+
+    private func isUndoable(_ entry: UndoEntry) -> Bool {
+        decisions[entry.photoID] == entry.decision && librarySet.contains(entry.photoID)
+    }
+
     /// Reverts the most recent decision and puts that photo back on screen.
     /// Entries made stale by later changes (restore, reset) are skipped.
     @discardableResult
     mutating func undo() -> UndoEntry? {
         while let entry = undoStack.popLast() {
-            guard decisions[entry.photoID] == entry.decision, librarySet.contains(entry.photoID) else { continue }
+            guard isUndoable(entry) else { continue }
             decisions[entry.photoID] = nil
             deleteMarkedAt[entry.photoID] = nil
             queue.insert(entry.photoID, at: 0)

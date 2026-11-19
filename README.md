@@ -1,12 +1,14 @@
 # Collectly
 
 Collectly is a native iOS app for tidying up your photo library one photo at a time.
-Swipe **right to keep** and **left to mark for deletion**. You can also file keepers into albums as you go.
+Swipe **right to keep** and **left to mark for deletion**, one photo at a time or four at once. You can also file keepers into albums as you go, and optionally mirror those albums in the Photos app.
 Collectly has no backend and no account, and it never uploads your photos or contacts a server. If you use iCloud Photos, iOS may download photos from iCloud when Collectly shows them (see [Privacy & security](#privacy--security)).
 
 ## Features (MVP)
 
 - **Swipe review.** Photos appear one card at a time, newest first. Drag right to keep or left to delete. Quick flicks count too.
+- **Grid of 4.** The toolbar button next to Review switches between one card and a 2×2 grid, and the choice is remembered. In the grid every photo starts as Keep. Swipe a tile right (keep), left (delete), or up (favorite album), or tap it to flip between Keep and Delete. Nothing is recorded until **Done**, which applies all four at once. Undo reverses the whole set and puts the marks back on the tiles. If the photos change before you tap Done (for example, a library reload), nothing is applied.
+- **Favorite album.** Mark one album as your favorite (swipe right on it in Albums, or use its ⋯ menu). Then swiping a photo **up** keeps it and files it into that album in one step. Undo reverses it. Without a favorite, swiping up just snaps the card back.
   The buttons below the card do the same thing, and VoiceOver users get the same choices as accessibility actions.
 - **Keep & file.** The album button keeps the current photo and adds it to an album in one step. You can create a new album from the same sheet.
 - **Safeguards**
@@ -20,6 +22,7 @@ Collectly has no backend and no account, and it never uploads your photos or con
 - **Progress tracking.** A header shows "N of M reviewed", a progress bar, and kept and to-delete counts. Progress is saved after every action and restored on relaunch.
   Once everything is reviewed you can send kept photos back through review.
 - **Albums.** Create, rename, and delete albums (with a confirmation), and remove photos from them. Deleting an album never deletes photos.
+- **Also in Photos.** Turn on **Also in Photos** at the top of an album to create a matching album in the Photos app. From then on, filing, removing, undo, and renaming carry over (one way: Collectly → Photos). Turning it off, or deleting the Collectly album, leaves the Photos album as it is. If you delete the album in Photos, Collectly notices on the next change, unlinks it, and tells you. Album changes never delete photos, and iOS doesn't show a prompt for them.
 - **Permission handling.** The app has an onboarding screen for first access and a "Photo Access Is Off" screen with an Open Settings link. There is also a Restricted screen.
   With limited access, a banner explains that only the selected photos are visible. Collectly re-checks permission and reloads the library whenever it returns to the foreground, and also when PhotoKit reports a library change. If reloads overlap, only the newest one is applied.
 
@@ -27,7 +30,7 @@ Collectly has no backend and no account, and it never uploads your photos or con
 
 - **No network use by Collectly.** The app has no servers, accounts, analytics, or third-party code. `PrivacyInfo.xcprivacy` declares no tracking, no tracking domains, no collected data, and no required-reason APIs. `ITSAppUsesNonExemptEncryption` is `NO` (the app only relies on iOS's built-in data protection).
 - **iCloud Photos.** Image requests set `isNetworkAccessAllowed`, so iOS downloads a photo from iCloud when the full-size version isn't on the device. That traffic is between iOS and Apple, not Collectly. Leaving the card or grid cancels the request, including the download. Deleting a photo in Collectly deletes it from iCloud Photos too, so it disappears from your other devices (it's still in Recently Deleted for 30 days).
-- **Photo access.** Collectly asks for read/write access because it deletes photos. With limited access it only sees the selected photos.
+- **Photo access.** Collectly asks for read/write access because it deletes photos and, if you turn on Also in Photos, creates and edits albums in Photos. With limited access it only sees, and can only add, the selected photos. Albums added to Photos sync through iCloud Photos like any other album.
 - **Demo mode** (`-CollectlyDemoMode`) only exists in Debug builds. Release builds ignore the argument.
 
 ### Saved data
@@ -87,7 +90,7 @@ The tests cover:
 - `ReviewSession`: queueing, decisions (including decisions bound to a photo ID), progress, undo (including the cap, stale entries, and album filings), restore and Keep All snapshots, library reconciliation, resets, and delete-mark expiry
 - `AlbumCollection`: name validation (empty, too long, case-insensitive duplicates), add/remove, and cleanup after deletion
 - `PersistedStateValidator`: version checks, duplicate album and photo IDs, album-name repair, and delete-mark dates
-- `SwipeDecider`: drag and flick thresholds
+- `SwipeDecider`: drag and flick thresholds, including the upward favorite swipe
 - `FilePersistenceStore`: round-trip, coalesced background writes and write-failure reporting, file protection, corrupt-file backup with unique names and pruning, repair backups, and save blocking after unreadable, newer-version, or un-backup-able files
 - `PhotoImageRequest`: cancellation of PhotoKit image requests, including races
 - `AppModel` with `MockPhotoLibraryService`: permission flows, persistence across relaunch, swipe commits blocking other actions, photo-bound album filing and its undo, confirmed/cancelled/failed/partial deletion limited to the confirmed snapshot, Keep All, overlapping reloads, library-change reloads, delete-mark pruning, and load-failure handling
@@ -110,7 +113,7 @@ CollectlyTests/  Swift Testing unit tests
 
 These were ambiguous in the brief, so the MVP picks these defaults:
 
-- **Albums are Collectly-local.** They are stored in Collectly's JSON file and reference photos by `PHAsset.localIdentifier`. They are not created in the Photos app. A later version could export them as Photos albums.
+- **Albums are Collectly-first.** They are stored in Collectly's JSON file and reference photos by `PHAsset.localIdentifier`. An album can be linked to a Photos album (stored as its `PHAssetCollection.localIdentifier`), which Collectly updates one way. Edits made to that album in the Photos app aren't read back.
 - **Deletion is batched.** A swipe only marks a photo. Deleting happens from the To Delete tab.
 - **Only still images** are reviewed (`PHAssetMediaType.image`). Videos are not. Review order is newest first.
 - **Storage:** `Application Support/Collectly/state.json`. It holds the decisions per photo identifier, delete-mark dates, and the albums. It is rewritten (off the main thread, coalesced) after each action, which is fine for typical libraries.

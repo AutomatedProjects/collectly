@@ -36,11 +36,16 @@ enum PersistedStateValidator {
         }
 
         let albums = sanitizedAlbums(input.albums)
+        // A favorite pointing at a missing album is dropped.
+        let favoriteAlbumID = albums.contains { $0.id == input.favoriteAlbumID } ? input.favoriteAlbumID : nil
         let state = PersistedState(version: PersistedState.currentVersion,
                                    decisions: decisions,
                                    deleteMarkedAt: deleteMarkedAt,
-                                   albums: albums)
-        return Outcome(state: state, repaired: decisions != input.decisions || albums != input.albums)
+                                   albums: albums,
+                                   favoriteAlbumID: favoriteAlbumID,
+                                   prefersGridReview: input.prefersGridReview)
+        return Outcome(state: state, repaired: decisions != input.decisions || albums != input.albums
+                       || favoriteAlbumID != input.favoriteAlbumID)
     }
 
     private static func sanitizedAlbums(_ input: [Album]) -> [Album] {
@@ -52,7 +57,9 @@ enum PersistedStateValidator {
                 albums[index].photoIDs += photoIDs
             } else {
                 indexByID[album.id] = albums.count
-                albums.append(Album(id: album.id, name: album.name, photoIDs: photoIDs, createdAt: album.createdAt))
+                let photosAlbumID = album.photosAlbumID.flatMap { $0.isEmpty ? nil : $0 }
+                albums.append(Album(id: album.id, name: album.name, photoIDs: photoIDs,
+                                    createdAt: album.createdAt, photosAlbumID: photosAlbumID))
             }
         }
 

@@ -26,11 +26,14 @@ enum PhotoLibraryError: LocalizedError, Equatable {
     /// The user dismissed the system "Allow Collectly to delete?" prompt.
     case userCancelled
     case notAuthorized
+    /// The linked Photos album was deleted in the Photos app.
+    case photosAlbumMissing
 
     var errorDescription: String? {
         switch self {
         case .userCancelled: "Deletion was cancelled."
         case .notAuthorized: "Collectly doesn't have permission to change your photo library."
+        case .photosAlbumMissing: "The album no longer exists in Photos."
         }
     }
 }
@@ -60,6 +63,15 @@ protocol PhotoLibraryService: AnyObject {
     /// Recently Deleted album. iOS shows its own confirmation prompt; throws
     /// `PhotoLibraryError.userCancelled` if the user declines it.
     func deletePhotos(withIdentifiers photoIDs: [String]) async throws -> PhotoDeletionResult
+    /// Creates an album in the Photos app and returns its identifier.
+    func createPhotosAlbum(named name: String) async throws -> String
+    /// Adds photos to a Photos album, skipping ones already in it or no longer
+    /// in the library. Throws `PhotoLibraryError.photosAlbumMissing` if the
+    /// album was deleted in Photos.
+    func addPhotos(_ photoIDs: [String], toPhotosAlbum albumID: String) async throws
+    /// Removes photos from a Photos album. The photos stay in the library.
+    func removePhotos(_ photoIDs: [String], fromPhotosAlbum albumID: String) async throws
+    func renamePhotosAlbum(_ albumID: String, to name: String) async throws
     /// Called on the main actor when the photo library changes, for example
     /// after edits in the Photos app or a change to the limited selection.
     var onLibraryChange: (@MainActor () -> Void)? { get set }

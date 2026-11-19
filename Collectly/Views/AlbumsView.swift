@@ -11,8 +11,24 @@ struct AlbumsView: View {
                 if !model.albums.isEmpty {
                     Section {
                         ForEach(model.albums) { album in
+                            let isFavorite = model.favoriteAlbum?.id == album.id
                             NavigationLink(value: album.id) {
-                                AlbumRow(album: album, photoIDs: model.visiblePhotoIDs(in: album))
+                                AlbumRow(album: album, photoIDs: model.visiblePhotoIDs(in: album), isFavorite: isFavorite)
+                            }
+                            .swipeActions(edge: .leading) {
+                                Button {
+                                    model.setFavoriteAlbum(isFavorite ? nil : album.id)
+                                } label: {
+                                    Label(isFavorite ? "Unfavorite" : "Favorite",
+                                          systemImage: isFavorite ? "star.slash" : "star.fill")
+                                }
+                                .tint(.yellow)
+                            }
+                            .contextMenu {
+                                Button(isFavorite ? "Remove as Favorite" : "Set as Favorite",
+                                       systemImage: isFavorite ? "star.slash" : "star") {
+                                    model.setFavoriteAlbum(isFavorite ? nil : album.id)
+                                }
                             }
                         }
                         .onDelete { offsets in
@@ -20,7 +36,9 @@ struct AlbumsView: View {
                             albumToDelete = offsets.first.map { model.albums[$0] }
                         }
                     } footer: {
-                        Text("Deleting an album never deletes its photos.")
+                        Text(model.favoriteAlbum.map {
+                            "Swiping up while reviewing keeps a photo in “\($0.name)”. Swipe right on an album to change your favorite. Deleting an album never deletes its photos."
+                        } ?? "Swipe right on an album to make it your favorite, then swipe up while reviewing to keep photos in it. Deleting an album never deletes its photos.")
                     }
                 }
             }
@@ -61,8 +79,10 @@ struct AlbumsView: View {
                 Button("Delete Album", role: .destructive) {
                     model.deleteAlbum(album.id)
                 }
-            } message: { _ in
-                Text("The photos stay in your library.")
+            } message: { album in
+                Text(album.isLinkedToPhotos
+                     ? "The photos stay in your library, and the “\(album.name)” album stays in Photos."
+                     : "The photos stay in your library.")
             }
         }
     }
@@ -71,6 +91,7 @@ struct AlbumsView: View {
 private struct AlbumRow: View {
     let album: Album
     let photoIDs: [String]
+    var isFavorite = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -85,8 +106,17 @@ private struct AlbumRow: View {
             }
             .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.name).font(.headline)
-                Text(photoIDs.count == 1 ? "1 photo" : "\(photoIDs.count) photos")
+                HStack(spacing: 4) {
+                    Text(album.name).font(.headline)
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .accessibilityLabel("Favorite")
+                    }
+                }
+                Text((photoIDs.count == 1 ? "1 photo" : "\(photoIDs.count) photos")
+                     + (album.isLinkedToPhotos ? " · Also in Photos" : ""))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -108,6 +138,9 @@ struct AlbumDetailView: View {
         if let album = model.albumCollection.album(id: albumID) {
             let photoIDs = model.visiblePhotoIDs(in: album)
             ScrollView {
+                PhotosLinkRow(album: album)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
                 if photoIDs.isEmpty {
                     ContentUnavailableView("Empty Album",
                                            systemImage: "photo",
@@ -133,6 +166,11 @@ struct AlbumDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        let isFavorite = model.favoriteAlbum?.id == albumID
+                        Button(isFavorite ? "Remove as Favorite" : "Set as Favorite",
+                               systemImage: isFavorite ? "star.slash" : "star") {
+                            model.setFavoriteAlbum(isFavorite ? nil : albumID)
+                        }
                         Button("Rename", systemImage: "pencil") { showingRename = true }
                         Button("Delete Album", systemImage: "trash", role: .destructive) {
                             showingDeleteConfirmation = true
@@ -153,10 +191,57 @@ struct AlbumDetailView: View {
                     dismiss()
                 }
             } message: {
-                Text("The photos stay in your library.")
+                Text(album.isLinkedToPhotos
+                     ? "The photos stay in your library, and the “\(album.name)” album stays in Photos."
+                     : "The photos stay in your library.")
             }
         } else {
             ContentUnavailableView("Album Not Found", systemImage: "questionmark.folder")
+        }
+    }
+}
+
+/// The "Also in Photos" switch for one album.
+private struct PhotosLinkRow: View {
+    let album: Album
+
+    @Environment(AppModel.self) private var model
+    @State private var showingUnlinkConfirmation = false
+
+    private var isLinking: Bool { model.linkingAlbumIDs.contains(album.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle(isOn: Binding(
+                    get: { album.isLinkedToPhotos || isLinking },
+                    set: { on in
+                        if on {
+                            let id = album.id
+                            Task { await model.linkAlbumToPhotos(id) }
+                        } else {
+                            showingUnlinkConfirmation = true
+                        }
+                    }
+                )) {
+                    Label("Also in Photos", systemImage: "photo.on.rectangle.angled")
+                }
+                .disabled(isLinking)
+                if isLinking { ProgressView().padding(.leading, 4) }
+            }
+            Text(album.isLinkedToPhotos
+                 ? "This album is also in the Photos app. Changes you make here carry over."
+                 : "Make a matching album in the Photos app and keep it in sync.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .confirmationDialog("Stop syncing with Photos?", isPresented: $showingUnlinkConfirmation,
+                            titleVisibility: .visible) {
+            Button("Stop Syncing") { model.unlinkAlbumFromPhotos(album.id) }
+        } message: {
+            Text("The “\(album.name)” album stays in Photos with the photos it has now. Later changes here won't carry over.")
         }
     }
 }
@@ -250,6 +335,12 @@ struct AlbumPickerSheet: View {
                             } label: {
                                 HStack {
                                     Text(album.name).foregroundStyle(.primary)
+                                    if model.favoriteAlbum?.id == album.id {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.yellow)
+                                            .accessibilityLabel("Favorite")
+                                    }
                                     Spacer()
                                     if let photoID, album.photoIDs.contains(photoID) {
                                         Image(systemName: "checkmark").foregroundStyle(.tint)
