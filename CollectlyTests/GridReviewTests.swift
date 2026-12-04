@@ -147,6 +147,20 @@ struct PhotosAlbumLinkTests {
         #expect(library.deletedIDs.isEmpty) // album edits never delete photos
     }
 
+    @Test func launchFillsInPhotosMissingFromAnAlreadyLinkedAlbum() async throws {
+        let library = MockPhotoLibraryService(photoCount: 5)
+        library.photosAlbums["pa-1"] = (name: "Trips", photoIDs: [])
+        let store = InMemoryPersistenceStore()
+        try store.save(PersistedState(decisions: [:], deleteMarkedAt: [:],
+                                      albums: [Album(name: "Trips", photoIDs: ["mock-photo-1", "mock-photo-2"],
+                                                     photosAlbumID: "pa-1")]))
+        let model = AppModel(library: library, persistence: store)
+        await model.reloadLibrary()
+        await model.photosSyncTask?.value
+        #expect(library.photosAlbums["pa-1"]?.photoIDs == ["mock-photo-1", "mock-photo-2"])
+        #expect(library.deletedIDs.isEmpty)
+    }
+
     @Test func favoriteSwipeSyncsToLinkedAlbum() async throws {
         let (model, library) = await makeModel()
         let album = try model.createAlbum(named: "Best")

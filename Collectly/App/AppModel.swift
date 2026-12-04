@@ -35,6 +35,7 @@ final class AppModel {
     @ObservationIgnored private var needsLoadRetry = false
     @ObservationIgnored private var hasUnsavedChanges = false
     @ObservationIgnored private var reloadGeneration = 0
+    @ObservationIgnored private var hasReconciledLinkedAlbums = false
     @ObservationIgnored private(set) var libraryChangeTask: Task<Void, Never>?
     /// Albums whose Photos album is being created.
     private(set) var linkingAlbumIDs: Set<UUID> = []
@@ -97,6 +98,18 @@ final class AppModel {
             persist()
         }
         loadState = .loaded
+        reconcileLinkedAlbumsOnce()
+    }
+
+    /// Once per launch, re-adds each linked album's photos to its Photos
+    /// album. Fixes albums linked before photos were being added, or whose
+    /// Photos album is out of step. Only adds; never removes anything.
+    private func reconcileLinkedAlbumsOnce() {
+        guard !hasReconciledLinkedAlbums else { return }
+        hasReconciledLinkedAlbums = true
+        for album in albumCollection.albums where album.isLinkedToPhotos {
+            syncAdd(visiblePhotoIDs(in: album), to: album.id)
+        }
     }
 
     private func libraryDidChange() {
